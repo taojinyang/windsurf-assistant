@@ -203,6 +203,17 @@ const http = require("http");
 const { spawn, spawnSync } = require("child_process");
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// Security: CORS origin validation for dashboard HTTP server
+// ═══════════════════════════════════════════════════════════════════════════════
+const _ALLOWED_ORIGIN_RE = /^vscode-webview:\/\//;
+function _isOriginAllowed(req) {
+  const origin = req.headers["origin"] || "";
+  if (!origin) return true; // same-origin (no Origin header) is OK
+  if (_ALLOWED_ORIGIN_RE.test(origin)) return true;
+  return false;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // v9.2 修复 [E]: 引擎永不静默死亡 — 善摄生者, 陆行不遇兕虎
 // ═══════════════════════════════════════════════════════════════════════════════
 process.on("uncaughtException", (err) => {
@@ -2325,12 +2336,23 @@ setInterval(refresh, 3000);
 
 function startHttpServer() {
   const server = http.createServer((req, res) => {
+    // Security: block cross-origin requests from non-allowed origins
+    if (!_isOriginAllowed(req)) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ ok: false, error: "origin not allowed" }));
+      return;
+    }
+    const _origin = req.headers["origin"] || "";
+    const _corsHeaders = _ALLOWED_ORIGIN_RE.test(_origin)
+      ? { "Access-Control-Allow-Origin": _origin }
+      : {};
+
     const url = req.url || "/";
     if (url === "/api/status") {
       res.writeHead(200, {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
-        "Access-Control-Allow-Origin": "*",
+        ..._corsHeaders,
       });
       res.end(
         JSON.stringify(
@@ -2338,10 +2360,8 @@ function startHttpServer() {
             timestamp: isoTs(),
             summary: state.lastSummary || {},
             stuckList: state.lastStuckList || [],
-            pid: process.pid,
             version: "v9.2",
             uptime: Math.round(process.uptime()),
-            sources: { pb: PB_DIR, vscdb: VSCDB },
           },
           null,
           2,
@@ -2354,7 +2374,7 @@ function startHttpServer() {
       res.writeHead(200, {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
-        "Access-Control-Allow-Origin": "*",
+        ..._corsHeaders,
       });
       const now = nowMs();
       const all = [];
