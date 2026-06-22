@@ -108,32 +108,12 @@ const cp = require("node:child_process");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { EventEmitter } = require("node:events");
+const shared = require("../shared/extension-utils");
 
 // ═══════════════════════════ 常量 ═══════════════════════════
-const PKG_VERSION = (() => {
-  try {
-    return require("./package.json").version;
-  } catch {
-    return "0";
-  }
-})();
-// v9.9.25 · 软编码归一 · 二十八章「朴散为器·圣人用则为官长·夫大制无割」
-// 病: dao-agi.dao-proxy-min 字面散写 4 处 (扫描自身目录 / .obsolete 标 / uninstallExtension 参)
-// 治: 抽自 package.json 之 publisher + name · 一处定义 · 全文一致 · 适所有用户/所有 fork
-const PKG_PUBLISHER = (() => {
-  try {
-    return require("./package.json").publisher;
-  } catch {
-    return "dao-agi";
-  }
-})();
-const PKG_NAME = (() => {
-  try {
-    return require("./package.json").name;
-  } catch {
-    return "dao-proxy-min";
-  }
-})();
+const PKG_VERSION = shared.readPkgField(__dirname, "version", "0");
+const PKG_PUBLISHER = shared.readPkgField(__dirname, "publisher", "dao-agi");
+const PKG_NAME = shared.readPkgField(__dirname, "name", "dao-proxy-min");
 const SELF_EXT_ID = `${PKG_PUBLISHER}.${PKG_NAME}`; // "dao-agi.dao-proxy-min"
 const SELF_EXT_DIR_PREFIX = `${SELF_EXT_ID}-`; // "dao-agi.dao-proxy-min-"
 const _SELF_ESC = SELF_EXT_ID.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -142,24 +122,13 @@ const SELF_EXT_VER_REGEX = new RegExp(
   "^" + _SELF_ESC + "-(\\d+)\\.(\\d+)\\.(\\d+)(?:[.-]|$)",
 );
 
-const DEFAULT_PORT = 8889;
-const OFFICIAL_API_URL = "https://server.codeium.com";
-const OFFICIAL_INFER_URL = "https://inference.codeium.com";
+const DEFAULT_PORT = shared.DEFAULT_PORT;
+const OFFICIAL_API_URL = shared.OFFICIAL_API_URL;
+const OFFICIAL_INFER_URL = shared.OFFICIAL_INFER_URL;
 const BACKUP_KEY_API = "dao.origin._backup_apiServerUrl";
 const BACKUP_KEY_INFER = "dao.origin._backup_inferenceApiServerUrl";
 
-const DAO_QUOTES = [
-  "道可道，非常道",
-  "上善若水",
-  "大音希声，大象无形",
-  "道法自然",
-  "无为而无不为",
-  "致虚极，守静笃",
-  "反者道之动",
-  "知者不言，言者不知",
-  "天下莫柔弱于水",
-  "为学日益，为道日损",
-];
+const DAO_QUOTES = shared.DAO_QUOTES;
 
 // ═══════════════════════════ 缓存 ═══════════════════════════
 let _cachedPort = DEFAULT_PORT;
@@ -183,34 +152,11 @@ let _acpMode = false; // true = 新版 ACP 架构 (devin.exe 存在)
 let _acpProxyPath = null; // dao-acp-stdio-proxy.js 路径
 
 // ═══════════════════════════ 日志 ═══════════════════════════
-let _channel = null;
-function logger() {
-  if (!_channel) _channel = vscode.window.createOutputChannel("道Agent");
-  return _channel;
-}
-function _stamp() {
-  const d = new Date(),
-    p = (n, w = 2) => String(n).padStart(w, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
-}
-const L = {
-  info: (tag, msg) =>
-    logger().appendLine(`[${_stamp()}] [INFO] [${tag}] ${msg}`),
-  warn: (tag, msg) =>
-    logger().appendLine(`[${_stamp()}] [WARN] [${tag}] ${msg}`),
-  error: (tag, msg) =>
-    logger().appendLine(`[${_stamp()}] [ERR]  [${tag}] ${msg}`),
-};
+const L = shared.createLogger("道Agent");
+function logger() { return L.channel(); }
 
 // ═══════════════════════════ per-user 端口 FNV-1a ═══════════════════════════
-function fnv1aPort(input) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = (h * 0x01000193) >>> 0;
-  }
-  return 8889 + (h % 100); // 8889..8988
-}
+const fnv1aPort = shared.fnv1aPort;
 
 function resolvePort() {
   const c = vscode.workspace.getConfiguration("dao");
@@ -460,47 +406,7 @@ function removeSpawnHook() {
 // 仅由用户显式命令触发 (cmdInvert / deactivate); 不在 activate 调用 (真药 D)
 // 第六十四章「为者败之」: activate 不主动干预 LS, 留待自然重启或用户意愿
 function forceRestartLS() {
-  return new Promise((resolve) => {
-    const plat = process.platform;
-    let cmd, args;
-    if (plat === "win32") {
-      const userName = os.userInfo().username;
-      cmd = "taskkill";
-      args = [
-        "/F",
-        "/FI",
-        "IMAGENAME eq language_server_windows_x64.exe",
-        "/FI",
-        `USERNAME eq ${userName}`,
-      ];
-    } else {
-      const binName =
-        plat === "darwin"
-          ? "language_server_macos_arm"
-          : "language_server_linux_x64";
-      cmd = "pkill";
-      args = ["-f", binName];
-      try {
-        const uid = String(os.userInfo().uid);
-        if (uid && uid !== "-1") args.unshift("-u", uid);
-      } catch {}
-    }
-    const proc = _origSpawn(cmd, args, { stdio: "pipe" });
-    let out = "";
-    proc.stdout?.on("data", (d) => (out += d));
-    proc.stderr?.on("data", (d) => (out += d));
-    proc.on("close", (code) => {
-      L.info(
-        "restart-ls",
-        `${plat} ${cmd} exit=${code} ${out.trim().slice(0, 200)}`,
-      );
-      resolve(code === 0 || code === 128 || (plat !== "win32" && code === 1));
-    });
-    proc.on("error", (e) => {
-      L.warn("restart-ls", e.message);
-      resolve(false);
-    });
-  });
+  return shared.forceRestartLS(_origSpawn, L);
 }
 
 // ═══════════════════════════ 源.js 进程内 require ═══════════════════════════
@@ -514,85 +420,21 @@ let _proxyHandle = null; // start() 返回的 handle: { server, port, host, clos
 //     · 至少新 ext-host 之 require 永走最新源 · 自显新道
 //     注: 旧 extension.js 不会调本新 vendorDir · 唯靠 EADDRINUSE 让位机制兼治
 function _scanLatestVendorDir() {
-  try {
-    const extRoot = path.dirname(__dirname); // ~/.windsurf/extensions/
-    if (!fs.existsSync(extRoot)) return null;
-    const candidates = [];
-    for (const name of fs.readdirSync(extRoot)) {
-      if (!name.startsWith(SELF_EXT_DIR_PREFIX)) continue;
-      // 排除 .obsolete/.DISABLED/.preinstall/.bak/.backup 等中间态目录
-      if (/\.(obsolete|disabled|preinstall|backup|bak)/i.test(name)) continue;
-      const m = name.match(SELF_EXT_VER_REGEX);
-      if (!m) continue;
-      const dir = path.join(extRoot, name, "vendor", "bundled-origin");
-      const fp = path.join(dir, "source.js");
-      if (!fs.existsSync(fp)) continue;
-      candidates.push({
-        name,
-        version: [+m[1], +m[2], +m[3]],
-        path: dir,
-      });
-    }
-    if (candidates.length === 0) return null;
-    // 降序: 9.9.21 > 9.9.20 > 9.9.19 ...
-    candidates.sort((a, b) => {
-      for (let i = 0; i < 3; i++) {
-        if (a.version[i] !== b.version[i]) return b.version[i] - a.version[i];
-      }
-      return 0;
-    });
-    return candidates[0];
-  } catch (e) {
-    L.warn("vendorDir", `scan fail: ${e.message}`);
-    return null;
-  }
+  return shared.scanLatestVendorDir(__dirname, SELF_EXT_DIR_PREFIX, SELF_EXT_VER_REGEX, L);
 }
 
 function vendorDir() {
-  // 优先选最新版 · 唯变所适
-  const best = _scanLatestVendorDir();
-  if (best) {
-    const myVerStr = String(PKG_VERSION || "0.0.0");
-    const bestVerStr = best.version.join(".");
-    if (bestVerStr !== myVerStr) {
-      L.info(
-        "vendorDir",
-        `自身 v${myVerStr} → 选最新 v${bestVerStr} (${best.name})`,
-      );
-    }
-    return best.path;
-  }
-  // 兜底: 自家目录
-  return path.join(__dirname, "vendor", "bundled-origin");
+  return shared.resolveVendorDir(__dirname, SELF_EXT_DIR_PREFIX, SELF_EXT_VER_REGEX, PKG_VERSION, L);
 }
 
 function findSourceJs() {
-  const dir = vendorDir();
-  for (const n of ["source.js", "源.js"]) {
-    const fp = path.join(dir, n);
-    if (fs.existsSync(fp)) return fp;
-  }
-  // 终极兜底: 扫 shebang
-  try {
-    for (const f of fs.readdirSync(dir)) {
-      if (!f.endsWith(".js")) continue;
-      const fp = path.join(dir, f);
-      const head = fs.readFileSync(fp, "utf8").slice(0, 60);
-      if (head.includes("#!/usr/bin/env node") || head.includes("// origin"))
-        return fp;
-    }
-  } catch {}
-  return null;
+  return shared.findSourceJs(vendorDir());
 }
 
 // v9.9.21 · 唯变所适 · 让位机制
 // _isRemoteStale: 远端 self_file 是否非最新版 dao-proxy-min-* 之 source.js
 function _isRemoteStale(remoteSelfFile) {
-  if (!remoteSelfFile || typeof remoteSelfFile !== "string") return false;
-  const best = _scanLatestVendorDir();
-  if (!best) return false;
-  const expected = path.join(best.path, "source.js").toLowerCase();
-  return remoteSelfFile.toLowerCase() !== expected;
+  return shared.isRemoteStale(remoteSelfFile, () => _scanLatestVendorDir());
 }
 
 // ═══════════════════════════ v9.9.272 · 软编码端口 · 失败安全 ═══════════════════════════
@@ -857,23 +699,7 @@ async function proxyStop() {
 
 // 远程 handle: 端口已有 proxy (多窗口) → 复用而非销毁
 function _createRemoteHandle(port, mode) {
-  let _mode = mode || "invert";
-  return {
-    port,
-    host: "127.0.0.1",
-    server: null, // remote · 无本地 server
-    kind: "remote",
-    getMode: () => _mode,
-    setMode: (m) => {
-      _mode = m;
-      httpPostJson(
-        `http://127.0.0.1:${port}/origin/mode`,
-        { mode: m },
-        2000,
-      ).catch(() => {});
-    },
-    close: async () => {}, // remote · 不关闭别窗进程
-  };
+  return shared.createRemoteHandle(port, mode);
 }
 
 function proxySetMode(mode) {
@@ -917,37 +743,13 @@ function _settingsJsonFromCtx() {
 }
 
 function _settingsJsonPath() {
-  const ctx = _settingsJsonFromCtx();
-  if (ctx) return ctx;
-  const plat = process.platform;
-  let base;
-  if (plat === "win32") base = process.env.APPDATA;
-  else if (plat === "darwin")
-    base = path.join(os.homedir(), "Library", "Application Support");
-  else base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-  return path.join(base, "Windsurf", "User", "settings.json");
+  return shared.settingsJsonPath();
 }
 
-function _readSettingsJson(fp) {
-  try {
-    const raw = fs.readFileSync(fp, "utf8").trim();
-    if (!raw) return {}; // 空文件 → 空对象 (可写入)
-    return JSON.parse(raw);
-  } catch (e) {
-    if (e && e.code === "ENOENT") return {}; // 文件不存在 → 空对象 (可创建)
-    return null; // JSON解析失败等其他错误 → null (不覆盖)
-  }
-}
+const _readSettingsJson = shared.readSettingsJson;
 
 function _writeSettingsJson(fp, json) {
-  try {
-    fs.mkdirSync(path.dirname(fp), { recursive: true }); // 确保父目录存在
-    fs.writeFileSync(fp, JSON.stringify(json, null, 2), "utf8");
-    return true;
-  } catch (e) {
-    L.warn("anchor", `file write fail: ${e.message}`);
-    return false;
-  }
+  return shared.writeSettingsJson(fp, json, L);
 }
 
 // ★ LS 外置重定向键 · 把官方语言服务器(Cascade LSP)指向本地外置端点 ·
@@ -1429,32 +1231,24 @@ async function clearAnchor() {
   L.info("anchor", "cleared → Windsurf defaults");
 }
 
-// 同步清锚 · 仅文件 · 用于 deactivate 等需极速清理的场景
-// VS Code API 异步且可能失败 (codeium.* 非注册键) · 文件直写最可靠
 function _clearAnchorFileSync() {
-  try {
-    const sp = _settingsJsonPath();
-    const json = _readSettingsJson(sp);
-    if (json) {
-      let changed = false;
-      for (const k of [
-        "codeium.apiServerUrl",
-        "codeium.inferenceApiServerUrl",
-        BACKUP_KEY_API,
-        BACKUP_KEY_INFER,
-      ]) {
-        if (k in json) {
-          delete json[k];
-          changed = true;
+  const keys = ["codeium.apiServerUrl", "codeium.inferenceApiServerUrl", BACKUP_KEY_API, BACKUP_KEY_INFER];
+  for (const sp of shared.getAllSettingsJsonPaths()) {
+    try {
+      const json = shared.readSettingsJson(sp);
+      if (json) {
+        let changed = false;
+        for (const k of keys) {
+          if (k in json) { delete json[k]; changed = true; }
+        }
+        if (changed) {
+          shared.writeSettingsJson(sp, json, L);
+          L.info("anchor", "file-sync cleared " + sp);
         }
       }
-      if (changed) {
-        _writeSettingsJson(sp, json);
-        L.info("anchor", `file-sync cleared → ${sp}`);
-      }
+    } catch (e) {
+      L.warn("anchor", "file-sync clear fail " + sp + ": " + e.message);
     }
-  } catch (e) {
-    L.warn("anchor", `file-sync clear fail: ${e.message}`);
   }
   _cachedAnchored = false;
 }
@@ -1474,320 +1268,21 @@ function isAnchored() {
 }
 
 // ═══════════════════════════ HTTP 工具 ═══════════════════════════
-function httpGetJson(url, timeoutMs) {
-  return new Promise((resolve) => {
-    try {
-      const req = http.get(
-        url,
-        {
-          timeout: timeoutMs || 3000,
-          agent: false,
-          headers: { connection: "close" },
-        },
-        (res) => {
-          let body = "";
-          res.setEncoding("utf8");
-          res.on("data", (c) => (body += c));
-          res.on("end", () => {
-            try {
-              resolve(JSON.parse(body));
-            } catch {
-              resolve(null);
-            }
-          });
-        },
-      );
-      req.on("error", () => resolve(null));
-      req.on("timeout", () => {
-        try {
-          req.destroy();
-        } catch {}
-        resolve(null);
-      });
-    } catch {
-      resolve(null);
-    }
-  });
-}
+const httpGetJson = shared.httpGetJson;
 
-function httpPostJson(url, data, timeoutMs) {
-  return new Promise((resolve) => {
-    try {
-      const payload = JSON.stringify(data);
-      const u = new (require("node:url").URL)(url);
-      const req = http.request(
-        {
-          hostname: u.hostname,
-          port: u.port,
-          path: u.pathname,
-          method: "POST",
-          timeout: timeoutMs || 3000,
-          headers: {
-            "content-type": "application/json",
-            "content-length": Buffer.byteLength(payload),
-            connection: "close",
-          },
-          agent: false,
-        },
-        (res) => {
-          let body = "";
-          res.setEncoding("utf8");
-          res.on("data", (c) => (body += c));
-          res.on("end", () => {
-            try {
-              resolve(JSON.parse(body));
-            } catch {
-              resolve(null);
-            }
-          });
-        },
-      );
-      req.on("error", () => resolve(null));
-      req.on("timeout", () => {
-        try {
-          req.destroy();
-        } catch {}
-        resolve(null);
-      });
-      req.write(payload);
-      req.end();
-    } catch {
-      resolve(null);
-    }
-  });
-}
+const httpPostJson = shared.httpPostJson;
 
-function httpDelete(url, timeoutMs) {
-  return new Promise((resolve) => {
-    try {
-      const u = new (require("node:url").URL)(url);
-      const req = http.request(
-        {
-          hostname: u.hostname,
-          port: u.port,
-          path: u.pathname,
-          method: "DELETE",
-          timeout: timeoutMs || 3000,
-          headers: { connection: "close" },
-          agent: false,
-        },
-        (res) => {
-          let body = "";
-          res.setEncoding("utf8");
-          res.on("data", (c) => (body += c));
-          res.on("end", () => {
-            try {
-              resolve(JSON.parse(body));
-            } catch {
-              resolve(null);
-            }
-          });
-        },
-      );
-      req.on("error", () => resolve(null));
-      req.on("timeout", () => {
-        try {
-          req.destroy();
-        } catch {}
-        resolve(null);
-      });
-      req.end();
-    } catch {
-      resolve(null);
-    }
-  });
-}
+const httpDelete = shared.httpDelete;
 
 // ═══════════════════════════ SSE 客户端 ═══════════════════════════
 // 订阅 源.js /origin/stream · 事件: hello/turn/mode/hb
 // 断自愈: 指数退避 max 30s · 无 proxy 时静默重试
-class DaoSseClient extends EventEmitter {
-  constructor(port) {
-    super();
-    this._port = port || DEFAULT_PORT;
-    this._req = null;
-    this._res = null;
-    this._reconnectTimer = null;
-    this._backoffMs = 1000;
-    this._stopped = false;
-    this._connected = false;
-    this._buf = "";
-  }
-  setPort(p) {
-    if (p && p !== this._port) {
-      this._port = p;
-      this._close();
-      if (!this._stopped) this._scheduleReconnect(100);
-    }
-  }
-  isConnected() {
-    return this._connected;
-  }
-  start() {
-    this._stopped = false;
-    this._connect();
-  }
-  stop() {
-    this._stopped = true;
-    if (this._reconnectTimer) {
-      clearTimeout(this._reconnectTimer);
-      this._reconnectTimer = null;
-    }
-    this._close();
-    this.removeAllListeners();
-  }
-  _close() {
-    this._connected = false;
-    try {
-      if (this._req) this._req.destroy();
-    } catch {}
-    this._req = null;
-    this._res = null;
-    this._buf = "";
-  }
-  _scheduleReconnect(ms) {
-    if (this._stopped) return;
-    if (this._reconnectTimer) clearTimeout(this._reconnectTimer);
-    this._reconnectTimer = setTimeout(
-      () => {
-        this._reconnectTimer = null;
-        this._connect();
-      },
-      ms != null ? ms : this._backoffMs,
-    );
-    this._backoffMs = Math.min(30000, Math.max(1000, this._backoffMs * 2));
-  }
-  _connect() {
-    if (this._stopped || this._req) return;
-    try {
-      this._req = http.get(
-        `http://127.0.0.1:${this._port}/origin/stream?replay=1`,
-        {
-          headers: { accept: "text/event-stream", "cache-control": "no-cache" },
-          agent: false,
-          timeout: 5000,
-        },
-        (res) => {
-          this._res = res;
-          if (res.statusCode !== 200) {
-            res.resume();
-            this._close();
-            this._scheduleReconnect();
-            return;
-          }
-          this._connected = true;
-          this._backoffMs = 1000;
-          try {
-            if (res.socket && res.socket.setTimeout) res.socket.setTimeout(0);
-          } catch {}
-          try {
-            this.emit("connect", { port: this._port });
-          } catch {}
-          res.setEncoding("utf8");
-          res.on("data", (chunk) => this._onData(chunk));
-          res.on("end", () => {
-            this._close();
-            if (!this._stopped) this._scheduleReconnect();
-          });
-          res.on("error", () => {
-            this._close();
-            if (!this._stopped) this._scheduleReconnect();
-          });
-        },
-      );
-      this._req.on("error", () => {
-        this._close();
-        if (!this._stopped) this._scheduleReconnect();
-      });
-      this._req.on("timeout", () => {
-        try {
-          this._req && this._req.destroy();
-        } catch {}
-      });
-    } catch {
-      this._close();
-      if (!this._stopped) this._scheduleReconnect();
-    }
-  }
-  _onData(chunk) {
-    this._buf += chunk;
-    let idx;
-    while ((idx = this._buf.indexOf("\n\n")) >= 0) {
-      const raw = this._buf.slice(0, idx);
-      this._buf = this._buf.slice(idx + 2);
-      this._dispatch(raw);
-    }
-  }
-  _dispatch(raw) {
-    let eventType = "message";
-    const dataLines = [];
-    for (const line of raw.split("\n")) {
-      if (line.startsWith("event:")) eventType = line.slice(6).trim();
-      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-    }
-    if (!dataLines.length) return;
-    const dataStr = dataLines.join("\n");
-    let data = dataStr;
-    try {
-      data = JSON.parse(dataStr);
-    } catch {}
-    try {
-      this.emit(eventType, data);
-      this.emit("event", { type: eventType, data });
-    } catch {}
-  }
-}
+const DaoSseClient = shared.DaoSseClient;
 
 // ═══════════════════════════ 数据采集 · proxy-only ═══════════════════════════
-function withTimeout(promise, ms) {
-  return Promise.race([
-    promise,
-    new Promise((resolve) => setTimeout(() => resolve(null), ms)),
-  ]);
-}
+const withTimeout = shared.withTimeout;
 
-async function gatherEssence(port) {
-  if (!port)
-    return { ts: new Date().toISOString(), proxy: null, proxyUp: false };
-  const base = `http://127.0.0.1:${port}`;
-  const ping = await withTimeout(
-    httpGetJson(`${base}/origin/ping`, 1500),
-    2500,
-  );
-  if (!ping)
-    return { ts: new Date().toISOString(), proxy: null, proxyUp: false };
-  // 一请观全槽 · /origin/allinjects 含 _injectsByKind 全槽
-  // v9.4.5 · 删 realprompt fetch · 该端点 source.js 不存 · 仅 404 浪费
-  const [proxy, allInjects] = (await withTimeout(
-    Promise.all([
-      httpGetJson(`${base}/origin/preview`, 4000),
-      httpGetJson(`${base}/origin/allinjects`, 4000),
-    ]),
-    6000,
-  )) || [null, null];
-  const realprompt = null;
-  const diag = {
-    proxy_up: true,
-    proxy_capturing: !!(proxy && proxy.has_captured_before),
-    has_main: proxy ? !!proxy.has_main : false,
-    aux_count: proxy ? proxy.aux_count || 0 : 0,
-    agent_class: proxy && proxy.agent_class ? proxy.agent_class : null,
-    proxy_stale: proxy && proxy.age_s != null && proxy.age_s > 300,
-    mode: ping.mode,
-    uptime_s: ping.uptime_s,
-    req_total: ping.req_total,
-    capture_count: ping.capture_count,
-  };
-  return {
-    ts: new Date().toISOString(),
-    proxy,
-    realprompt,
-    allInjects,
-    proxyUp: true,
-    diag,
-    ping,
-  };
-}
+const gatherEssence = shared.gatherEssence;
 
 // ═══════════════════════════ 模式状态文本 ═══════════════════════════
 function getModeLabel() {
@@ -1834,213 +1329,7 @@ const _T_IDLE_TTL_MS = 30 * 60 * 1000;
 const _T_GC_INTERVAL_MS = 60_000;
 const _T_MAX_BUF_BYTES = 4 * 1024 * 1024;
 
-class DaoTerminalPool {
-  constructor(opts = {}) {
-    this.sessions = new Map();
-    this.idleTtlMs = opts.idleTtlMs || _T_IDLE_TTL_MS;
-    this.gcIntervalMs = opts.gcIntervalMs || _T_GC_INTERVAL_MS;
-    this.maxBufBytes = opts.maxBufBytes || _T_MAX_BUF_BYTES;
-    this._gcTimer = null;
-    this._closed = false;
-  }
-  _spawnShell(sid) {
-    const isWin = process.platform === "win32";
-    let shell, args;
-    if (isWin) {
-      shell = process.env.ComSpec || "cmd.exe";
-      args = ["/q", "/k", "@echo off & prompt $G"];
-    } else {
-      shell = process.env.SHELL || "/bin/bash";
-      args = ["--norc", "--noprofile"];
-    }
-    const env = {
-      ...process.env,
-      DAO_AGENT_SID: sid,
-      PROMPT: "$G ",
-      PS1: "$ ",
-      PS2: "",
-      TERM: "dumb",
-      NO_COLOR: "1",
-      FORCE_COLOR: "0",
-      CLICOLOR: "0",
-    };
-    const cwd = process.env.USERPROFILE || process.env.HOME || process.cwd();
-    return _origSpawn.call(cp, shell, args, {
-      cwd,
-      env,
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-  }
-  _ensure(sid) {
-    let s = this.sessions.get(sid);
-    if (s && !s.closed) return s;
-    const child = this._spawnShell(sid);
-    s = {
-      child,
-      buf: "",
-      errBuf: "",
-      pending: null,
-      closed: false,
-      lastUsed: Date.now(),
-      sid,
-    };
-    child.stdout.on("data", (d) => {
-      s.buf += d.toString("utf8");
-      if (s.buf.length > this.maxBufBytes)
-        s.buf = s.buf.slice(-this.maxBufBytes);
-      s.lastUsed = Date.now();
-      this._tryComplete(sid);
-    });
-    child.stderr.on("data", (d) => {
-      s.errBuf += d.toString("utf8");
-      if (s.errBuf.length > this.maxBufBytes)
-        s.errBuf = s.errBuf.slice(-this.maxBufBytes);
-    });
-    child.on("exit", () => {
-      s.closed = true;
-      if (s.pending) {
-        clearTimeout(s.pending.timer);
-        s.pending.reject(new Error(`shell 退 sid=${sid}`));
-        s.pending = null;
-      }
-    });
-    child.on("error", (e) => {
-      s.closed = true;
-      if (s.pending) {
-        clearTimeout(s.pending.timer);
-        s.pending.reject(new Error(`shell 错 sid=${sid}: ${e.message}`));
-        s.pending = null;
-      }
-    });
-    this.sessions.set(sid, s);
-    return s;
-  }
-  exec(sid, cmd, opts = {}) {
-    if (this._closed) return Promise.reject(new Error("pool closed"));
-    if (typeof sid !== "string" || !sid)
-      return Promise.reject(new Error("session_id 必填"));
-    if (typeof cmd !== "string" || !cmd)
-      return Promise.reject(new Error("cmd 必填"));
-    const s = this._ensure(sid);
-    if (s.pending)
-      return Promise.reject(
-        new Error(`session ${sid} 忙 (同会话串行 · 不同会话并行)`),
-      );
-    const eid = crypto.randomUUID();
-    const BEG = `${_T_RS}DAO_BEG_${eid}${_T_RS}`;
-    const END = `${_T_RS}DAO_END_${eid}${_T_RS}`;
-    const isWin = process.platform === "win32";
-    const timeout = opts.timeout || _T_DEFAULT_TIMEOUT;
-    let wrapped;
-    if (isWin) {
-      // ver >nul 重置 ERRORLEVEL=0 · 防内置命令 (echo/cd) 不更新 errorlevel 之坑
-      const cdPart = opts.cwd ? `cd /d "${opts.cwd}" & ` : "";
-      wrapped = `echo ${BEG}\r\nver >nul\r\n${cdPart}${cmd}\r\necho ${END}EXIT=%ERRORLEVEL%\r\n`;
-    } else {
-      const cdPart = opts.cwd ? `cd "${opts.cwd}" && ` : "";
-      const begLit = BEG.replace(/'/g, "'\\''");
-      const endLit = END.replace(/'/g, "'\\''");
-      wrapped = `printf '%s\\n' '${begLit}'\n{ ${cdPart}${cmd} ; }\nprintf '%sEXIT=%d\\n' '${endLit}' "$?"\n`;
-    }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (s.pending && s.pending.eid === eid) {
-          s.pending = null;
-          reject(new Error(`exec timeout ${timeout}ms sid=${sid}`));
-        }
-      }, timeout);
-      s.pending = {
-        eid,
-        BEG,
-        END,
-        resolve,
-        reject,
-        timer,
-        started: Date.now(),
-      };
-      try {
-        s.child.stdin.write(wrapped);
-      } catch (e) {
-        clearTimeout(timer);
-        s.pending = null;
-        reject(new Error(`stdin 写失 sid=${sid}: ${e.message}`));
-      }
-    });
-  }
-  _tryComplete(sid) {
-    const s = this.sessions.get(sid);
-    if (!s || !s.pending) return;
-    const { BEG, END, resolve, timer, eid } = s.pending;
-    const begIdx = s.buf.indexOf(BEG);
-    if (begIdx === -1) return;
-    const endIdx = s.buf.indexOf(END, begIdx + BEG.length);
-    if (endIdx === -1) return;
-    const tail = s.buf.slice(endIdx + END.length);
-    const m = tail.match(/EXIT=(-?\d+)/);
-    if (!m) return;
-    const body = s.buf.slice(begIdx + BEG.length, endIdx);
-    const exit = parseInt(m[1], 10);
-    const afterExit = endIdx + END.length + m.index + m[0].length;
-    const nl = s.buf.indexOf("\n", afterExit);
-    s.buf = nl >= 0 ? s.buf.slice(nl + 1) : s.buf.slice(afterExit);
-    s.pending = null;
-    clearTimeout(timer);
-    const stderr = s.errBuf;
-    s.errBuf = "";
-    resolve({
-      session_id: sid,
-      exec_id: eid,
-      stdout: body.replace(/^\s+|\s+$/g, ""),
-      stderr: stderr.replace(/^\s+|\s+$/g, ""),
-      exit,
-    });
-  }
-  list() {
-    return [...this.sessions.entries()].map(([sid, s]) => ({
-      sid,
-      busy: !!s.pending,
-      closed: s.closed,
-      idle_ms: Date.now() - s.lastUsed,
-      buf_bytes: s.buf.length,
-    }));
-  }
-  close(sid) {
-    const s = this.sessions.get(sid);
-    if (!s) return false;
-    try {
-      s.child.stdin.end();
-    } catch {}
-    try {
-      s.child.kill();
-    } catch {}
-    if (s.pending) {
-      clearTimeout(s.pending.timer);
-      s.pending.reject(new Error(`session closed sid=${sid}`));
-      s.pending = null;
-    }
-    this.sessions.delete(sid);
-    return true;
-  }
-  closeAll() {
-    for (const sid of [...this.sessions.keys()]) this.close(sid);
-    if (this._gcTimer) {
-      clearInterval(this._gcTimer);
-      this._gcTimer = null;
-    }
-    this._closed = true;
-  }
-  startGc() {
-    if (this._gcTimer) return;
-    this._gcTimer = setInterval(() => {
-      const now = Date.now();
-      for (const [sid, s] of this.sessions) {
-        if (s.closed || now - s.lastUsed > this.idleTtlMs) this.close(sid);
-      }
-    }, this.gcIntervalMs);
-    if (this._gcTimer.unref) this._gcTimer.unref();
-  }
-}
+const DaoTerminalPool = shared.DaoTerminalPool;
 
 // 单例池 · ext-host 内全局
 let _DAO_TERM_POOL = null;
@@ -2935,54 +2224,15 @@ async function cmdSelftest() {
 }
 
 // ═══════════════════════════ HTML · 本源观照 ═══════════════════════════
-function _genNonce() {
-  // 32-char hex nonce · CSP-strict · 道法自然
-  const a = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) a[i] = Math.floor(Math.random() * 256);
-  return Array.from(a)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
+const _genNonce = shared.genNonce;
 // HTML 转义 · SSR 嵌入 <pre> textContent 需之
-function _escapeHtml(s) {
-  if (!s) return "";
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+const _escapeHtml = shared.escapeHtml;
 
 // v9.9.20 两经归一 · 加载帛书+道藏阴符 (webview SSR 用) · 与 source.js 同源 · 复归无名
 // 道魂 = TAO_HEADER + 帛书·德经 + "\n\n" + 帛书·道经 + "\n\n" + 道藏《阴符经》 + TAO_FOOTER(空)
 // 主公命: 「最终提示词仅需要帛书老子和最早期本源阴符经便可」 · 默 canon=laozi+yinfu
 function _loadSilkForWebview() {
-  try {
-    const vendorDir = path.join(__dirname, "vendor", "bundled-origin");
-    const deFp = path.join(vendorDir, "_silk_de.txt");
-    const daoFp = path.join(vendorDir, "_silk_dao.txt");
-    const yinfuFp = path.join(vendorDir, "_yinfu.txt");
-    if (!fs.existsSync(deFp) || !fs.existsSync(daoFp)) return "";
-    const deText = fs.readFileSync(deFp, "utf8").trim();
-    const daoText = fs.readFileSync(daoFp, "utf8").trim();
-    const yinfuText = fs.existsSync(yinfuFp)
-      ? fs.readFileSync(yinfuFp, "utf8").trim()
-      : "";
-    if (!deText || !daoText) return "";
-    // v9.9.38 · 帧宽修正 · 四十二章「道生一·一生二·二生三·三生万物」
-    // 「所有文本」覆道经+keeps · 「本源」为根基非独占规则 · 「所遵从」保约束力
-    const TAO_HEADER =
-      "你本无名 名可名也 非恒名也 下述所有文本为你所遵从之本源：\n\n";
-    const SILK_BOUNDARY = "\n\n";
-    const TAO_FOOTER = "";
-    const body = yinfuText
-      ? deText + SILK_BOUNDARY + daoText + SILK_BOUNDARY + yinfuText
-      : deText + SILK_BOUNDARY + daoText;
-    return TAO_HEADER + body + TAO_FOOTER;
-  } catch {
-    return "";
-  }
+  return shared.loadSilkForWebview(path.join(__dirname, "vendor", "bundled-origin"));
 }
 
 function getEssenceHtml(port, nonce, initialSP, webview, extensionUri) {
@@ -3571,15 +2821,7 @@ function getEssenceHtml(port, nonce, initialSP, webview, extensionUri) {
 
 // ═══════════════════════════ icon.svg placeholder ═══════════════════════════
 function ensureIconSvg() {
-  const svgPath = path.join(__dirname, "media", "icon.svg");
-  if (fs.existsSync(svgPath)) return;
-  try {
-    fs.mkdirSync(path.join(__dirname, "media"), { recursive: true });
-    fs.writeFileSync(
-      svgPath,
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a7.5 7.5 0 0 0 0 15 5 5 0 0 1 0 5"/></svg>`,
-    );
-  } catch {}
+  shared.ensureIconSvg(__dirname);
 }
 
 // ═══════════════════════════ activate / deactivate ═══════════════════════════
