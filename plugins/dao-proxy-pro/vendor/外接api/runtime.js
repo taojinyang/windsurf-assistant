@@ -215,7 +215,9 @@ function ensure(opts = {}) {
     }
     try {
       _singleton._wire = require(WIRE_PATH);
-    } catch {}
+    } catch (e) {
+      try { (opts.log || console.log)(`[外接api] wire load fail: ${e.message}`); } catch {}
+    }
   }
   return _singleton;
 }

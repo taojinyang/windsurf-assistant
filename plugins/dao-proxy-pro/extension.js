@@ -581,7 +581,9 @@ function findSourceJs() {
       if (head.includes("#!/usr/bin/env node") || head.includes("// origin"))
         return fp;
     }
-  } catch {}
+  } catch (e) {
+    L.warn("findSourceJs", `shebang scan fail: ${e.message}`);
+  }
   return null;
 }
 
@@ -612,7 +614,9 @@ function _publishPort(port) {
       }),
       "utf8",
     );
-  } catch {}
+  } catch (e) {
+    L.warn("publishPort", `write fail: ${e.message}`);
+  }
 }
 
 // OS 分配空闲端口 (port:0) · 当 FNV 段被 Devin 自身/多实例占满时让位避撞
@@ -688,7 +692,9 @@ async function _reusePublishedProxy(mode) {
       L.info("proxy", `reuse published dao proxy :${p} (多窗口收敛)`);
       return _proxyHandle;
     }
-  } catch {}
+  } catch (e) {
+    L.warn("proxy", `reuse published read err: ${e.message}`);
+  }
   return null;
 }
 
@@ -703,7 +709,9 @@ function _maybeRestartLS(reason) {
   L.info("restart-ls", `trigger · ${reason}`);
   try {
     forceRestartLS();
-  } catch {}
+  } catch (e) {
+    L.warn("restart-ls", `forceRestartLS err: ${e.message}`);
+  }
 }
 
 async function proxyStart(port, mode, _retried, _altAttempts) {
@@ -1003,7 +1011,9 @@ function _backupSettingsFile(sp) {
         fs.unlinkSync(path.join(dir, baks.shift()));
       } catch {}
     }
-  } catch {}
+  } catch (e) {
+    L.warn("backup-settings", `backup fail: ${e.message}`);
+  }
 }
 
 // ★ 复原官方直连: 跨所有候选 settings.json 清除「重定向键」· 还官方自连.
@@ -1734,7 +1744,9 @@ class DaoSseClient extends EventEmitter {
     try {
       this.emit(eventType, data);
       this.emit("event", { type: eventType, data });
-    } catch {}
+    } catch (e) {
+      L.warn("sse", `event emit err: ${e.message}`);
+    }
   }
 }
 

@@ -2379,7 +2379,9 @@ async function _tryRoute({
         sendModel,
         (streamResult && streamResult.tokenCount) || null,
       );
-    } catch {}
+    } catch (e) {
+      _routeDiag(`_recordUsage err: ${e.message}`);
+    }
 
     _log(
       `[dao-router] ${tag}[✓] ${modelUid} → ${target.provider}/${sendModel}`,
@@ -5095,7 +5097,9 @@ async function hotListProviderModels(providerName, opts) {
           provCfg.models = models; // 缓存全量
           try {
             _hotSaveConfig();
-          } catch {}
+          } catch (e) {
+            _log(`[dao-router] hotSaveConfig after probe fail: ${e.message}`);
+          }
           return {
             ok: true,
             models,
