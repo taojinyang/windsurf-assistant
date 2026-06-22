@@ -144,6 +144,32 @@ const url = require("url");
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
+const crypto = require("crypto");
+
+// ═══════════════════════════════════════════════════════════
+// Security: per-session CSRF token + CORS origin validation
+// ═══════════════════════════════════════════════════════════
+const _CTRL_TOKEN = crypto.randomBytes(24).toString("hex");
+const _ALLOWED_ORIGIN_RE = /^vscode-webview:\/\//;
+const _MAX_POST_BODY = 1024 * 1024; // 1 MB default limit for POST bodies
+
+function _isOriginAllowed(req) {
+  const origin = req.headers["origin"] || "";
+  if (!origin) return true; // same-origin (no Origin header) is OK
+  if (_ALLOWED_ORIGIN_RE.test(origin)) return true;
+  return false;
+}
+
+function _isTokenValid(req) {
+  const u = url.parse(req.url, true);
+  const hdrToken = req.headers["x-ctrl-token"] || "";
+  const qToken = u.query._token || "";
+  return hdrToken === _CTRL_TOKEN || qToken === _CTRL_TOKEN;
+}
+
+function _isMutatingMethod(method) {
+  return method === "POST" || method === "DELETE" || method === "PUT" || method === "PATCH";
+}
 
 // ★ v9.9.91 · 修法① · 执一 · 引用 sp_invert.js 为唯一 SP 引擎 · 消除双引擎
 //   道义: 二十八章「圣人执一以为天下牧」· 大制无割 · 一引擎统两路
@@ -3027,22 +3053,52 @@ function classifyRPC(reqPath) {
 // ═══════════════════════════════════════════════════════════
 function handleControl(req, res) {
   const u = url.parse(req.url, true);
-  // CORS: webview (vscode-webview://) 直连需要
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  // CORS: restrict to vscode-webview:// origins (not wildcard *)
+  const origin = req.headers["origin"] || "";
+  if (_ALLOWED_ORIGIN_RE.test(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Ctrl-Token");
+    res.setHeader("Access-Control-Max-Age", "86400");
+  }
   if (req.method === "OPTIONS") {
     res.writeHead(204);
     res.end();
     return true;
   }
+
+  // Block cross-origin requests from non-allowed origins
+  if (!_isOriginAllowed(req)) {
+    res.writeHead(403);
+    res.end(JSON.stringify({ ok: false, error: "origin not allowed" }));
+    return true;
+  }
+
+  // Mutating requests require a valid CSRF token
+  if (_isMutatingMethod(req.method) && !_isTokenValid(req)) {
+    res.writeHead(403);
+    res.end(JSON.stringify({ ok: false, error: "invalid or missing ctrl token" }));
+    return true;
+  }
+
   res.setHeader("Content-Type", "application/json; charset=utf-8");
 
   // v9.4.3 · 记所有 /origin/* 控制端点击中 · 诊 webview fetch 是否真到
   _ctrlHit(u.pathname);
 
-  // v7.8 debug: recent request paths
+  // GET /origin/_ctrl_token · obtain per-session CSRF token (localhost only)
+  if (u.pathname === "/origin/_ctrl_token" && req.method === "GET") {
+    res.end(JSON.stringify({ ok: true, token: _CTRL_TOKEN }));
+    return true;
+  }
+
+  // v7.8 debug: recent request paths (require token for debug endpoints)
   if (u.pathname === "/origin/paths" && req.method === "GET") {
+    if (!_isTokenValid(req)) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ ok: false, error: "token required for debug endpoints" }));
+      return true;
+    }
     res.end(
       JSON.stringify({
         ok: true,
@@ -3059,7 +3115,6 @@ function handleControl(req, res) {
         ok: true,
         port: _actualPort,
         mode: SP_MODE,
-        pid: process.pid,
         uptime_s: Math.round((Date.now() - START_TIME) / 1000),
         req_total: reqCounter,
         dao_loaded: DAO_DE_JING_81.length > 0,
@@ -3069,7 +3124,7 @@ function handleControl(req, res) {
         canon_chars: _activeCanonText ? _activeCanonText.length : 0,
         canon_valid: [..._CANON_VALID],
         self_size: _SELF_SIZE,
-        self_file: __filename,
+        self_file: __filename, // needed by ext watchdog for version checking
         // v9.9.263 · 真解锁 · GetUserStatus 去 Pro 锁实证计数
         real_unlock: {
           enabled: _isModelUnlockEnabled(),
@@ -3094,7 +3149,7 @@ function handleControl(req, res) {
         tape_count: _rawTape.length,
         tape_max: _RAW_TAPE_MAX,
         tape_last_at: _rawTape.length ? _rawTape[_rawTape.length - 1].t : 0,
-        node_version: process.version,
+
         mux: {
           conns: _muxConns,
           h1: _muxH1,
@@ -3326,6 +3381,11 @@ function handleControl(req, res) {
   // POST : body json · 追一条 · {msg, tag, data?} · 定位 pull 卡在哪
   // 道义: 十四章 "执今之道, 以御今之有". 观 webview 当下之行.
   if (u.pathname === "/origin/_wdbg") {
+    if (!_isTokenValid(req)) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ ok: false, error: "token required for debug endpoints" }));
+      return true;
+    }
     if (req.method === "GET") {
       res.end(
         JSON.stringify({
@@ -3434,6 +3494,11 @@ function handleControl(req, res) {
   //
   // 道义: 一章 无名万物始 · 十四章 执今之道御今之有 · 四十章 反之又反
   if (u.pathname === "/origin/tape" && req.method === "GET") {
+    if (!_isTokenValid(req)) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ ok: false, error: "token required for debug endpoints" }));
+      return true;
+    }
     res.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
@@ -3480,6 +3545,11 @@ function handleControl(req, res) {
   // v9.9.307 · /origin/upstream · 真上游 · 第三方实收之全文(system+messages+tools)
   // ═══════════════════════════════════════════════════════════
   if (u.pathname === "/origin/upstream" && req.method === "GET") {
+    if (!_isTokenValid(req)) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ ok: false, error: "token required for debug endpoints" }));
+      return true;
+    }
     res.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
@@ -3608,7 +3678,8 @@ function handleControl(req, res) {
 
   if (u.pathname === "/origin/custom_sp" && req.method === "POST") {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
+    let _bodyLen = 0;
+    req.on("data", (c) => { _bodyLen += c.length; if (_bodyLen > _MAX_POST_BODY) { req.destroy(); return; } chunks.push(c); });
     req.on("end", () => {
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -3877,7 +3948,8 @@ function handleControl(req, res) {
   // POST /origin/ea/provider · 热添加/更新 provider
   if (u.pathname === "/origin/ea/provider" && req.method === "POST") {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
+    let _bodyLen = 0;
+    req.on("data", (c) => { _bodyLen += c.length; if (_bodyLen > _MAX_POST_BODY) { req.destroy(); return; } chunks.push(c); });
     req.on("end", () => {
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -3918,7 +3990,8 @@ function handleControl(req, res) {
   // POST /origin/ea/route · 热添加/更新路由
   if (u.pathname === "/origin/ea/route" && req.method === "POST") {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
+    let _bodyLen = 0;
+    req.on("data", (c) => { _bodyLen += c.length; if (_bodyLen > _MAX_POST_BODY) { req.destroy(); return; } chunks.push(c); });
     req.on("end", () => {
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -3956,7 +4029,8 @@ function handleControl(req, res) {
   // POST /origin/ea/config · 批量设置配置
   if (u.pathname === "/origin/ea/config" && req.method === "POST") {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
+    let _bodyLen = 0;
+    req.on("data", (c) => { _bodyLen += c.length; if (_bodyLen > _MAX_POST_BODY) { req.destroy(); return; } chunks.push(c); });
     req.on("end", () => {
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -4511,6 +4585,7 @@ function handleControl(req, res) {
     let body = "";
     req.on("data", (c) => {
       body += c;
+      if (body.length > 8192) { req.destroy(); return; }
     });
     req.on("end", () => {
       try {
@@ -6917,6 +6992,8 @@ module.exports = {
     return had;
   },
   _runCli,
+  // Security: expose CSRF token so extension.js can pass it to webviews
+  getCtrlToken: () => _CTRL_TOKEN,
   // ★ v9.9.292 · 测试用内部导出 (生产无害·便于离线校验注入逻辑)
   _test: {
     _pbDropProBadge,

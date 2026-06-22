@@ -86,6 +86,31 @@ const url = require("url");
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
+const crypto = require("crypto");
+
+// ═══════════════════════════════════════════════════════════
+// Security: per-session CSRF token + CORS origin validation
+// ═══════════════════════════════════════════════════════════
+const _CTRL_TOKEN = crypto.randomBytes(24).toString("hex");
+const _ALLOWED_ORIGIN_RE = /^vscode-webview:\/\//;
+
+function _isOriginAllowed(req) {
+  const origin = req.headers["origin"] || "";
+  if (!origin) return true;
+  if (_ALLOWED_ORIGIN_RE.test(origin)) return true;
+  return false;
+}
+
+function _isTokenValid(req) {
+  const u = url.parse(req.url, true);
+  const hdrToken = req.headers["x-ctrl-token"] || "";
+  const qToken = u.query._token || "";
+  return hdrToken === _CTRL_TOKEN || qToken === _CTRL_TOKEN;
+}
+
+function _isMutatingMethod(method) {
+  return method === "POST" || method === "DELETE" || method === "PUT" || method === "PATCH";
+}
 
 // ═══════════════════════════════════════════════════════════
 // 配置 · 常量
@@ -1317,19 +1342,49 @@ function classifyRPC(reqPath) {
 // ═══════════════════════════════════════════════════════════
 function handleControl(req, res) {
   const u = url.parse(req.url, true);
-  // CORS: webview (vscode-webview://) 直连需要
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  // CORS: restrict to vscode-webview:// origins (not wildcard *)
+  const origin = req.headers["origin"] || "";
+  if (_ALLOWED_ORIGIN_RE.test(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Ctrl-Token");
+    res.setHeader("Access-Control-Max-Age", "86400");
+  }
   if (req.method === "OPTIONS") {
     res.writeHead(204);
     res.end();
     return true;
   }
+
+  // Block cross-origin requests from non-allowed origins
+  if (!_isOriginAllowed(req)) {
+    res.writeHead(403);
+    res.end(JSON.stringify({ ok: false, error: "origin not allowed" }));
+    return true;
+  }
+
+  // Mutating requests require a valid CSRF token
+  if (_isMutatingMethod(req.method) && !_isTokenValid(req)) {
+    res.writeHead(403);
+    res.end(JSON.stringify({ ok: false, error: "invalid or missing ctrl token" }));
+    return true;
+  }
+
   res.setHeader("Content-Type", "application/json; charset=utf-8");
 
-  // v7.8 debug: recent request paths
+  // GET /origin/_ctrl_token · obtain per-session CSRF token (localhost only)
+  if (u.pathname === "/origin/_ctrl_token" && req.method === "GET") {
+    res.end(JSON.stringify({ ok: true, token: _CTRL_TOKEN }));
+    return true;
+  }
+
+  // v7.8 debug: recent request paths (require token for debug endpoints)
   if (u.pathname === "/origin/paths" && req.method === "GET") {
+    if (!_isTokenValid(req)) {
+      res.writeHead(403);
+      res.end(JSON.stringify({ ok: false, error: "token required for debug endpoints" }));
+      return true;
+    }
     res.end(
       JSON.stringify({
         ok: true,
@@ -1346,20 +1401,18 @@ function handleControl(req, res) {
         ok: true,
         port: PORT,
         mode: SP_MODE,
-        pid: process.pid,
         uptime_s: Math.round((Date.now() - START_TIME) / 1000),
         req_total: reqCounter,
         dao_loaded: DAO_DE_JING_81.length > 0,
         dao_chars: DAO_DE_JING_81.length,
         self_size: _SELF_SIZE,
-        self_file: __filename,
+        self_file: __filename, // needed by ext watchdog for version checking
         // v7.2 · 用户实时编辑提示词状态 (人法地, 地法天, 天法道, 道法自然)
         custom_sp: !!(_customSP && _customSP.sp),
         custom_sp_chars: _customSP && _customSP.sp ? _customSP.sp.length : 0,
         custom_sp_keep_blocks:
           _customSP && _customSP.sp ? !!_customSP.keep_blocks : null,
         // v7.7 · 广谱 SP 候选 ringbuf 状态 (反者道之动)
-        node_version: process.version,
         mux: {
           conns: _muxConns,
           h1: _muxH1,
