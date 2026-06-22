@@ -1,0 +1,19 @@
+{
+  "name": "windsurf-assistant",
+  "version": "1.0.0",
+  "description": "三个 VS Code / Windsurf 同源插件：**多账号一键切换** + **反代换底层提示词**（精简示范版 + 全功能 Pro 版），彻底解锁 agent 能力。三插分而治之、同装互不干扰（道并行而不相悖）。",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "jest --verbose",
+    "test:coverage": "jest --coverage --verbose"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "jest": "^29.7.0"
+  }
+}
