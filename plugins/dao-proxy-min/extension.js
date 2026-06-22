@@ -409,7 +409,9 @@ function findSourceJs() {
       if (head.includes("#!/usr/bin/env node") || head.includes("// origin"))
         return fp;
     }
-  } catch {}
+  } catch (e) {
+    L.warn("findSourceJs", `shebang scan fail: ${e.message}`);
+  }
   return null;
 }
 
@@ -998,7 +1000,9 @@ class DaoSseClient extends EventEmitter {
     try {
       this.emit(eventType, data);
       this.emit("event", { type: eventType, data });
-    } catch {}
+    } catch (e) {
+      L.warn("sse", `event emit err: ${e.message}`);
+    }
   }
 }
 

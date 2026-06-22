@@ -1877,7 +1877,9 @@ function _saveDecryptKey(key, source) {
         2,
       ),
     );
-  } catch {}
+  } catch (e) {
+    log("saveDecryptKey fail: " + (e.message || e));
+  }
 }
 // v3.10.2 · 加载全部已知密钥 (primary + pool) · 用于多密钥兜底解密
 function _loadAllDecryptKeys() {
@@ -2780,7 +2782,9 @@ function _saveBackupMeta(m) {
       knownPbs: [...(m.knownPbs || [])],
     };
     fs.writeFileSync(BACKUP_META_FILE, JSON.stringify(save, null, 2));
-  } catch {}
+  } catch (e) {
+    log("saveBackupMeta fail: " + (e.message || e));
+  }
 }
 
 // v3.7.3: .pb 健康检测 — 小于 28字节为损常 (断电截断写入特征)
@@ -3086,7 +3090,9 @@ function _doIncrementalBackup(fname) {
             title,
             backedUpAt: new Date().toISOString(),
           });
-        } catch {}
+        } catch (e) {
+          log("auto-backup md export err: " + (e.message || e));
+        }
       }
     }
   } catch (e) {
@@ -6348,7 +6354,9 @@ async function verifyAllAccounts(opts) {
   for (let i = 0; i < parallel; i++) workers.push(worker());
   try {
     await Promise.all(workers);
-  } catch {}
+  } catch (e) {
+    log("verifyAll worker err: " + (e.message || e));
+  }
   // v2.1.1 自动重试: 首轮失败的账号 · 串行 + 长间隔 · 水善利万物而不争
   // v2.4.0: endpoint 已挂时不重试 · 知止可以不殆
   if (
@@ -6377,7 +6385,9 @@ async function verifyAllAccounts(opts) {
           ok++;
           if (retryOk % 3 === 0) _broadcastUI();
         }
-      } catch {}
+      } catch (e) {
+        log("verifyAll retry err [" + idx + "]: " + (e.message || e));
+      }
     }
     log("verifyAll: 重试完成 · " + retryOk + "/" + retryCount + " 恢复");
   } else if (_abortedDueToDeadEndpoint) {
@@ -7061,7 +7071,9 @@ function _maybeTrigger(reason, hint) {
     prev.totalHits = _perMsgHits;
     prev.totalRotates = _perMsgRotates;
     atomicWrite(diagP, JSON.stringify(prev, null, 2));
-  } catch {}
+  } catch (e) {
+    log("per-msg diag write err: " + (e.message || e));
+  }
 
   // v2.6.11 立即切 · 不延迟 (W% 信号到达说明 send 已完成·后端已计费)
   (async () => {
@@ -7118,7 +7130,9 @@ function _maybeTrigger(reason, hint) {
           prev.lastRotate = Date.now();
           prev.totalRotates = _perMsgRotates;
           atomicWrite(diagP, JSON.stringify(prev, null, 2));
-        } catch {}
+        } catch (e) {
+          log("per-msg rotate diag write err: " + (e.message || e));
+        }
       } finally {
         _switching = false;
         _engine.rotating = false;
@@ -8375,7 +8389,9 @@ function _refreshTitlesFromVscdbRaw() {
               Object.keys(_convTitleMap).length +
               ")",
           );
-      } catch {}
+      } catch (e) {
+        log("vscdb-ext-title read err: " + (e.message || e));
+      }
     }
     // v3.16.0: 双路径读取 vscdb — Python 优先 → Node.js native SQLite 回退
     let sessions = null;
@@ -8392,14 +8408,18 @@ function _refreshTitlesFromVscdbRaw() {
       if (r.status === 0 && r.stdout) {
         try {
           sessions = JSON.parse(r.stdout.trim());
-        } catch {}
+        } catch (e) {
+          log("vscdb python parse err: " + (e.message || e));
+        }
       }
     }
     // 路径B: Node.js native SQLite (v22+ · 无 Python 依赖时的回退)
     if (!sessions) {
       try {
         sessions = _readVscdbViaNodeSqlite();
-      } catch {}
+      } catch (e) {
+        log("vscdb node-sqlite err: " + (e.message || e));
+      }
     }
     if (!sessions || !Array.isArray(sessions)) return;
     let added = 0;
@@ -8499,7 +8519,9 @@ function _persistConvTitleHints() {
     const dir = path.join(os.homedir(), ".wam");
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(_EXT_TITLE_FILE, JSON.stringify(_convTitleMap, null, 0));
-  } catch {}
+  } catch (e) {
+    log("persistConvTitleHints fail: " + (e.message || e));
+  }
 }
 
 // v13.0 · 对话标题缓存刷新 · 从备份批次 + vscdb 裸读加载 uuid→title
@@ -8540,7 +8562,9 @@ function _refreshConvTitleMap() {
     _refreshTitlesFromVscdbRaw();
     // 持久化到外部文件 (供 dao_stuck.js 使用)
     _persistConvTitleHints();
-  } catch {}
+  } catch (e) {
+    log("refreshConvTitleMap err: " + (e.message || e));
+  }
 }
 
 // Fix4: 对话追踪区块 targeted update (不触发全量 sidebar 重建)
@@ -9824,7 +9848,9 @@ async function activate(context) {
           }
         }
         atomicWrite(SESSION_CACHE_FILE, JSON.stringify(obj, null, 0));
-      } catch {}
+      } catch (e) {
+        log("sessionCache flush err: " + (e.message || e));
+      }
     },
   });
   _store = new Store();

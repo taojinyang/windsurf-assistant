@@ -472,7 +472,9 @@ function loadState() {
 function saveState(state) {
   try {
     fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
-  } catch {}
+  } catch (e) {
+    log("saveState fail: " + (e.message || e));
+  }
 }
 
 // ─── SOURCE 1: vscdb metadataCache.sessions ───
@@ -1119,7 +1121,9 @@ function writeSignal(uuid, kind, data) {
   const name = `${kind}_${shortId(uuid)}_${nowMs()}.signal`;
   try {
     fs.writeFileSync(path.join(SIG_DIR, name), JSON.stringify(data, null, 2));
-  } catch {}
+  } catch (e) {
+    log("writeSignal fail: " + (e.message || e));
+  }
 }
 function clearSignals(uuid, kind) {
   try {
@@ -1129,7 +1133,9 @@ function clearSignals(uuid, kind) {
           fs.unlinkSync(path.join(SIG_DIR, f));
         } catch {}
     }
-  } catch {}
+  } catch (e) {
+    log("clearSignals fail: " + (e.message || e));
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1188,7 +1194,9 @@ function _loadBackupTitles() {
         if (garbled > 0) log(`TITLE_CACHE: cleaned ${garbled} garbled titles`);
         if (extLoaded > 0)
           log(`TITLE_CACHE: loaded ${extLoaded} titles from _conv_titles.json`);
-      } catch {}
+      } catch (e) {
+        log("TITLE_CACHE: ext read err: " + (e.message || e));
+      }
     }
     // 备份批次 (全量加载)
     const bkRoot = path.join(os.homedir(), ".wam", "conversation_backups");
@@ -1216,7 +1224,9 @@ function _loadBackupTitles() {
       log(
         `TITLE_CACHE: loaded ${loaded} titles from backup index (${batches.length} batches)`,
       );
-  } catch {}
+  } catch (e) {
+    log("loadBackupTitles err: " + (e.message || e));
+  }
 }
 
 function scan() {
@@ -2493,7 +2503,9 @@ function _writeHub(stuckData) {
         fs.unlinkSync(_tmp);
       } catch {}
     }
-  } catch {}
+  } catch (e) {
+    log("writeHub fail: " + (e.message || e));
+  }
 }
 
 function _buildHubCurrent() {
@@ -2547,7 +2559,9 @@ function writeHeartbeat(extra) {
         ...extra,
       }),
     );
-  } catch {}
+  } catch (e) {
+    log("writeHeartbeat fail: " + (e.message || e));
+  }
   // 同步写 Hub 总线 (供 WAM extension 读取)
   try {
     // ═══ v15.0 全量对话失明根治 · 道法自然 · 知人者知也 自知者明也 ═══
@@ -2671,7 +2685,9 @@ function writeHeartbeat(extra) {
       streamingList: _streamingListMerged,
     };
     _writeHub(hubData);
-  } catch {}
+  } catch (e) {
+    log("writeHeartbeat hub err: " + (e.message || e));
+  }
 }
 
 function main() {
@@ -2744,7 +2760,9 @@ function main() {
 
   try {
     fs.writeFileSync(PID_FILE, String(process.pid));
-  } catch {}
+  } catch (e) {
+    log("PID write fail: " + (e.message || e));
+  }
   // v3.11.2 · PID 心跳 — 定期 touch PID_FILE 让 mtime 更新
   //   配合 single-instance ageMs 老化窗口 · 让接班者能在窗口外看出本进程已死
   // v3.11.3 · 软编码 — CFG.heartbeatMs (默 30000) · 应小于 singletonAgeMs/3

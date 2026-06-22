@@ -155,7 +155,9 @@ function _maybeHotReloadCanon() {
   _lastCanonCheck = now;
   try {
     hotReloadCanon();
-  } catch {}
+  } catch (e) {
+    if (typeof console !== "undefined") console.error("[sp_invert] hotReloadCanon err:", e.message);
+  }
 }
 
 // ── 哨兵/常量 ─────────────────────────────────────────────

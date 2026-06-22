@@ -188,7 +188,9 @@ function _loadModeFromDisk() {
 function _saveModeToDisk(mode) {
   try {
     fs.writeFileSync(SP_MODE_FILE, mode, { mode: 0o600 });
-  } catch {}
+  } catch (e) {
+    log("[saveMode] fail: " + (e.message || e));
+  }
 }
 
 let SP_MODE = _loadModeFromDisk() || process.env.SP_MODE || "invert";
@@ -342,7 +344,9 @@ function _saveCustomSP() {
     } else if (fs.existsSync(_CUSTOM_SP_FILE)) {
       fs.unlinkSync(_CUSTOM_SP_FILE);
     }
-  } catch {}
+  } catch (e) {
+    log("[saveCustomSP] fail: " + (e.message || e));
+  }
 }
 _customSP = _loadCustomSP();
 
@@ -486,7 +490,9 @@ function _recordInject(ev) {
     merged.sp_role = spRole;
     _injectsByKind[spRole] = merged;
     _saveInjectsByKind();
-  } catch {}
+  } catch (e) {
+    log("[recordInject] err: " + (e.message || e));
+  }
 }
 
 // v17.44 · 版本指纹 · 扩展据此检测 hot_dir 源.js 与本进程代码是否一致
